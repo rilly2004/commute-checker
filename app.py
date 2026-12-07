@@ -63,15 +63,15 @@ def determine_schedule(now: Optional[datetime] = None) -> tuple[bool, Optional[s
     shift = get_today_shift(now)
 
     if shift == "주간":
-        if time(7, 0) <= current_time < time(9, 0):
+        if time(7, 40) <= current_time < time(8, 10):
             return True, "to_work", "주간 출근 시간"
         if time(18, 30) <= current_time < time(19, 0):
             return True, "to_home", "주간 퇴근 시간"
     elif shift == "야간":
-        if time(16, 0) <= current_time < time(18, 0):
+        if time(16, 40) <= current_time < time(17, 20):
             return True, "to_work", "야간 출근 시간"
     elif shift == "비번":
-        if time(9, 0) <= current_time < time(10, 0):
+        if time(9, 0) <= current_time < time(9, 20):
             return True, "to_home", "비번 퇴근 시간"
 
     return False, None, f"{shift} 근무일 - 출퇴근 시간 외"
