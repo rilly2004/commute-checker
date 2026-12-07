@@ -18,14 +18,14 @@ CLIENT_SECRET = os.getenv("NCP_CLIENT_SECRET", "").strip()
 START_COORD = "127.000000,37.000000"
 GOAL_COORD = "127.100000,37.100000"
 
-# 비교할 두 경로의 경유지 ("경도,위도")
+# 비교할 두 경로 ("의정부" vs "내촌") - 각 경로 경유지("경도,위도")를 실제 값으로 교체
 ROUTES = {
     "경로1": {
-        "name": "1번 무료경로",
+        "name": "의정부",
         "waypoints": "127.030000,37.030000",
     },
     "경로2": {
-        "name": "2번 무료경로",
+        "name": "내촌",
         "waypoints": "127.070000,37.070000",
     },
 }
@@ -127,6 +127,9 @@ def get_free_route_info(
 
 
 def compare_two_routes() -> dict:
+    route1_name = ROUTES["경로1"]["name"]  # 의정부
+    route2_name = ROUTES["경로2"]["name"]  # 내촌
+
     r1 = get_free_route_info(
         START_COORD,
         GOAL_COORD,
@@ -144,27 +147,27 @@ def compare_two_routes() -> dict:
 
     if r1["duration_ms"] <= r2["duration_ms"]:
         winner_key = "경로1"
-        winner_name = ROUTES["경로1"]["name"]
-        loser_name = ROUTES["경로2"]["name"]
+        winner_name = route1_name
+        loser_name = route2_name
     else:
         winner_key = "경로2"
-        winner_name = ROUTES["경로2"]["name"]
-        loser_name = ROUTES["경로1"]["name"]
+        winner_name = route2_name
+        loser_name = route1_name
 
     if diff_sec < 30:
         summary_text = (
-            f"두 경로 소요시간 거의 동일 ({winner_name} 추천): "
-            f"경로1 {r1['duration_min']}분 / 경로2 {r2['duration_min']}분"
+            f"의정부·내촌 소요시간 거의 동일 ({winner_name} 추천): "
+            f"{route1_name} {r1['duration_min']}분 / {route2_name} {r2['duration_min']}분"
         )
     elif diff_min == 0:
         summary_text = (
             f"{winner_name} 추천 (약 {diff_sec}초 빠름): "
-            f"경로1 {r1['duration_min']}분 / 경로2 {r2['duration_min']}분"
+            f"{route1_name} {r1['duration_min']}분 / {route2_name} {r2['duration_min']}분"
         )
     else:
         summary_text = (
             f"{winner_name} 추천 (약 {diff_min}분 빠름): "
-            f"경로1 {r1['duration_min']}분 / 경로2 {r2['duration_min']}분"
+            f"{route1_name} {r1['duration_min']}분 / {route2_name} {r2['duration_min']}분"
         )
 
     return {
@@ -173,8 +176,8 @@ def compare_two_routes() -> dict:
         "loser_name": loser_name,
         "diff_sec": diff_sec,
         "diff_min": diff_min,
-        "route1": r1,
-        "route2": r2,
+        "route1": {"name": route1_name, **r1},
+        "route2": {"name": route2_name, **r2},
         "message": summary_text,
     }
 
