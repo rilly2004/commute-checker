@@ -1,78 +1,148 @@
 import os
 from typing import Optional
+
 from flask import Flask, jsonify
 import requests
 
 app = Flask(__name__)
 
-DIRECTIONS_5_URL = "https://naveropenapi.apigw.ntruss.com/map-direction/v1/driving"
+DIRECTIONS_5_URL = (
+    "https://naveropenapi.apigw.ntruss.com/map-direction/v1/driving"
+)
 
-# Render의 Environment Variables(환경변수)에서 값을 읽어옵니다.
-CLIENT_ID = os.getenv("NCP_CLIENT_ID", "")
-CLIENT_SECRET = os.getenv("NCP_CLIENT_SECRET", "")
+# Render 환경변수(Environment Variables)에서 API 인증정보 불러오기
+CLIENT_ID = os.getenv("NCP_CLIENT_ID", "").strip()
+CLIENT_SECRET = os.getenv("NCP_CLIENT_SECRET", "").strip()
 
-# 여기에 메모해 둔 "경도,위도" 좌표를 입력하세요. (예: "127.012345,37.123456")
-START_COORD = "127.1397164185082,37.82496528070898"   # 집 (출발지)
-GOAL_COORD = "127.20777894589482,37.64904428609501"    # 회사 (도착지)
+# 출발지와 도착지 좌표 ("경도,위도") - 실제 좌표로 교체 필수
+START_COORD = "127.000000,37.000000"
+GOAL_COORD = "127.100000,37.100000"
 
+# 비교할 두 경로의 경유지 ("경도,위도")
 ROUTES = {
     "경로1": {
         "name": "1번 무료경로",
-        "waypoints": "127.10229470456282,37.719800404434686",  # 경로1 중간 지점
+        "waypoints": "127.030000,37.030000",
     },
     "경로2": {
         "name": "2번 무료경로",
-        "waypoints": "127.22771860512519,37.7742729869445",  # 경로2 중간 지점
+        "waypoints": "127.070000,37.070000",
     },
 }
 
 
-def get_free_route_info(start: str, goal: str, waypoints: Optional[str] = None) -> dict:
+def _validate_coord(coord: str, label: str) -> None:
+    if not coord or "," not in coord or "000000" in coord:
+        raise ValueError(
+            f"{label} 좌표('{coord}')가 아직 실제 값으로 설정되지 않았습니다."
+        )
+
+
+def get_free_route_info(
+    start: str,
+    goal: str,
+    waypoints: Optional[str] = None,
+) -> dict:
     if not CLIENT_ID or not CLIENT_SECRET:
-        raise ValueError("NCP_CLIENT_ID 또는 NCP_CLIENT_SECRET 환경변수가 비어 있습니다.")
+        raise ValueError(
+            "NCP_CLIENT_ID 또는 NCP_CLIENT_SECRET 환경변수가 비어 있습니다."
+        )
+
+    _validate_coord(start, "출발지(START_COORD)")
+    _validate_coord(goal, "도착지(GOAL_COORD)")
+    if waypoints:
+        _validate_coord(waypoints, "경유지(waypoints)")
 
     headers = {
         "x-ncp-apigw-api-key-id": CLIENT_ID,
         "x-ncp-apigw-api-key": CLIENT_SECRET,
     }
+
     params = {
         "start": start,
         "goal": goal,
         "option": "traavoidtoll",
+        "cartype": 1,
+        "lang": "ko",
     }
+
     if waypoints:
         params["waypoints"] = waypoints
 
-    resp = requests.get(DIRECTIONS_5_URL, headers=headers, params=params, timeout=10)
-    resp.raise_for_status()
-    data = resp.json()
+    try:
+        resp = requests.get(
+            DIRECTIONS_5_URL,
+            headers=headers,
+            params=params,
+            timeout=10,
+        )
+
+        try:
+            data = resp.json()
+        except ValueError:
+            resp.raise_for_status()
+            raise RuntimeError(
+                "네이버 지도 API 응답이 올바른 JSON 형식이 아닙니다."
+            )
+
+        if resp.status_code >= 400:
+            raise RuntimeError(
+                f"HTTP 오류 {resp.status_code}: "
+                f"{data.get('message', 'API 요청 실패')}"
+            )
+
+    except requests.exceptions.Timeout:
+        raise RuntimeError("네이버 지도 API 응답 시간이 초과되었습니다.")
+    except requests.exceptions.RequestException as e:
+        raise RuntimeError(f"네이버 지도 API 통신 오류: {e}")
 
     if data.get("code") != 0:
-        raise RuntimeError(f"Directions API 오류: {data.get('message')} (code={data.get('code')})")
+        raise RuntimeError(
+            f"Directions API 오류: {data.get('message')} "
+            f"(code={data.get('code')})"
+        )
 
     route_list = data.get("route", {}).get("traavoidtoll", [])
     if not route_list:
-        raise RuntimeError("traavoidtoll 경로 결과를 찾지 못했습니다.")
+        raise RuntimeError("무료도로 우선 경로 결과를 찾지 못했습니다.")
 
-    summary = route_list[0]["summary"]
-    duration_sec = round(summary["duration"] / 1000)
-    distance_km = round(summary["distance"] / 1000, 1)
+    summary = route_list[0].get("summary", {})
+    duration_ms = summary.get("duration")
+    distance_m = summary.get("distance")
+
+    if (
+        not isinstance(duration_ms, (int, float))
+        or not isinstance(distance_m, (int, float))
+        or duration_ms < 0
+        or distance_m < 0
+    ):
+        raise RuntimeError("경로 시간 또는 거리 데이터가 올바르지 않습니다.")
 
     return {
-        "duration_sec": duration_sec,
-        "duration_min": round(duration_sec / 60),
-        "distance_km": distance_km,
+        "duration_ms": duration_ms,
+        "duration_sec": round(duration_ms / 1000),
+        "duration_min": round(duration_ms / 60000),
+        "distance_km": round(distance_m / 1000, 1),
     }
 
 
 def compare_two_routes() -> dict:
-    r1 = get_free_route_info(START_COORD, GOAL_COORD, ROUTES["경로1"]["waypoints"])
-    r2 = get_free_route_info(START_COORD, GOAL_COORD, ROUTES["경로2"]["waypoints"])
+    r1 = get_free_route_info(
+        START_COORD,
+        GOAL_COORD,
+        ROUTES["경로1"]["waypoints"],
+    )
+    r2 = get_free_route_info(
+        START_COORD,
+        GOAL_COORD,
+        ROUTES["경로2"]["waypoints"],
+    )
 
-    diff_sec = abs(r1["duration_sec"] - r2["duration_sec"])
-    diff_min = round(diff_sec / 60)
+    diff_ms = abs(r1["duration_ms"] - r2["duration_ms"])
+    diff_sec = round(diff_ms / 1000)
+    diff_min = round(diff_ms / 60000)
 
-    if r1["duration_sec"] <= r2["duration_sec"]:
+    if r1["duration_ms"] <= r2["duration_ms"]:
         winner_key = "경로1"
         winner_name = ROUTES["경로1"]["name"]
         loser_name = ROUTES["경로2"]["name"]
@@ -81,27 +151,37 @@ def compare_two_routes() -> dict:
         winner_name = ROUTES["경로2"]["name"]
         loser_name = ROUTES["경로1"]["name"]
 
-    if diff_min == 0:
+    if diff_sec < 30:
         summary_text = (
-            f"무료도로 거의 동일: {ROUTES['경로1']['name']} {r1['duration_min']}분 vs "
-            f"{ROUTES['경로2']['name']} {r2['duration_min']}분 ({winner_name} 추천)"
+            f"두 경로 소요시간 거의 동일 ({winner_name} 추천): "
+            f"경로1 {r1['duration_min']}분 / 경로2 {r2['duration_min']}분"
+        )
+    elif diff_min == 0:
+        summary_text = (
+            f"{winner_name} 추천 (약 {diff_sec}초 빠름): "
+            f"경로1 {r1['duration_min']}분 / 경로2 {r2['duration_min']}분"
         )
     else:
         summary_text = (
-            f"{winner_name} 추천 ({diff_min}분 빠름): "
-            f"{ROUTES['경로1']['name']} {r1['duration_min']}분 / "
-            f"{ROUTES['경로2']['name']} {r2['duration_min']}분"
+            f"{winner_name} 추천 (약 {diff_min}분 빠름): "
+            f"경로1 {r1['duration_min']}분 / 경로2 {r2['duration_min']}분"
         )
 
     return {
         "winner_key": winner_key,
         "winner_name": winner_name,
         "loser_name": loser_name,
+        "diff_sec": diff_sec,
         "diff_min": diff_min,
         "route1": r1,
         "route2": r2,
         "message": summary_text,
     }
+
+
+@app.route("/", methods=["GET"])
+def health_check():
+    return jsonify({"status": "ok", "endpoint": "/commute-check"}), 200
 
 
 @app.route("/commute-check", methods=["GET"])
@@ -110,7 +190,11 @@ def commute_check():
         result = compare_two_routes()
         return jsonify(result), 200
     except Exception as e:
-        return jsonify({"error": str(e), "message": f"경로 조회 실패: {e}"}), 500
+        app.logger.exception("출퇴근 경로 조회 실패")
+        return jsonify({
+            "error": str(e),
+            "message": f"경로 조회 실패: {e}",
+        }), 500
 
 
 if __name__ == "__main__":
