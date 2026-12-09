@@ -271,3 +271,55 @@ def commute_check():
             NOTIFIED_SLOTS.clear()
 
         shift = get_today_shift(now)
+        should_run, direction, schedule_message = determine_schedule(now)
+
+        if not should_run or direction is None:
+            return jsonify({
+                "status": "inactive",
+                "should_notify": False,
+                "today": today_str,
+                "time": now.strftime("%H:%M:%S"),
+                "shift": shift,
+                "schedule": schedule_message,
+                "message": "현재는 경로 조회 시간이 아닙니다.",
+            }), 200
+
+        slot_key = (today_str, direction)
+        if slot_key in NOTIFIED_SLOTS:
+            return jsonify({
+                "status": "already_notified",
+                "should_notify": False,
+                "today": today_str,
+                "time": now.strftime("%H:%M:%S"),
+                "shift": shift,
+                "direction": direction,
+                "schedule": schedule_message,
+                "message": "이번 출퇴근 시간대에 이미 알림을 발송했습니다.",
+            }), 200
+
+        result = compare_two_routes(direction)
+        NOTIFIED_SLOTS.add(slot_key)
+
+        return jsonify({
+            "status": "success",
+            "should_notify": True,
+            "today": today_str,
+            "time": now.strftime("%H:%M:%S"),
+            "shift": shift,
+            "schedule": schedule_message,
+            **result,
+        }), 200
+
+    except Exception as e:
+        app.logger.exception("출퇴근 경로 조회 실패")
+        return jsonify({
+            "status": "error",
+            "should_notify": True,
+            "error": str(e),
+            "message": f"경로 조회 실패: {e}",
+        }), 500
+
+
+if __name__ == "__main__":
+    port = int(os.getenv("PORT", "5000"))
+    app.run(host="0.0.0.0", port=port)
